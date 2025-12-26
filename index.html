@@ -1,0 +1,143 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>晴晴成長紀錄 V26 - 多人同步版</title>
+    <script src="https://www.gstatic.com/firebasejs/9.6.1/firebase-app-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/9.6.1/firebase-database-compat.js"></script>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <style>
+        body { background-color: #FDFBF7; font-family: -apple-system, sans-serif; -webkit-tap-highlight-color: transparent; }
+        .card { background: white; border-radius: 24px; box-shadow: 0 4px 15px rgba(0, 0, 0, 0.03); border: 1px solid rgba(0,0,0,0.01); transition: 0.2s; }
+        .modal { display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.6); align-items: flex-end; z-index: 1000; }
+        .modal.active { display: flex; }
+        .modal-content { background: white; width: 100%; border-radius: 32px 32px 0 0; padding: 24px; max-height: 95vh; overflow-y: auto; }
+        .date-item { min-width: 65px; text-align: center; padding: 12px 8px; border-radius: 18px; transition: 0.3s; cursor: pointer; }
+        .date-item.active { background: #f472b6; color: white; box-shadow: 0 4px 10px rgba(244, 114, 182, 0.4); }
+        .type-btn { transition: all 0.2s; border-radius: 16px; padding: 10px; min-width: 55px; text-align: center; background: #f9fafb; }
+        .type-btn.selected { background: #4b5563 !important; color: white !important; }
+        .no-scrollbar::-webkit-scrollbar { display: none; }
+    </style>
+</head>
+<body class="p-4 pb-28">
+
+    <div id="homePage">
+        <div class="flex justify-between items-center mb-6">
+            <div>
+                <h1 class="text-xl font-bold text-gray-800 italic">晴晴小公主紀錄</h1>
+                <p class="text-[10px] text-gray-400 font-bold" id="ageDisplay">計算中...</p>
+            </div>
+            <div id="syncStatus" class="text-[8px] font-bold text-green-500 opacity-50">● 雲端已同步</div>
+            <div class="text-[10px] font-bold bg-pink-50 text-pink-500 px-3 py-1 rounded-full border border-pink-100">AB型</div>
+        </div>
+
+        <div class="flex overflow-x-auto gap-2 pb-4 mb-6 no-scrollbar scroll-smooth" id="dateScroll"></div>
+
+        <div class="grid grid-cols-2 gap-4 mb-4">
+            <div onclick="toggleFilter('餵奶')" class="card p-4 border-l-4 border-blue-400">
+                <p class="text-blue-500 text-[10px] font-bold mb-2">🍼 總奶量</p>
+                <p class="text-2xl font-bold text-gray-800"><span id="stat-milk">0</span><small class="text-xs ml-1 font-normal">ml</small></p>
+                <p class="text-[9px] text-gray-400 mt-1 font-bold" id="stat-milk-sub">配方: 0 / 母乳: 0</p>
+            </div>
+            <div onclick="toggleFilter('尿布')" class="card p-4 border-l-4 border-orange-400">
+                <p class="text-orange-500 text-[10px] font-bold mb-2">🚽 換尿布</p>
+                <p class="text-2xl font-bold text-gray-800"><span id="stat-diaper">0</span><small class="text-xs ml-1 font-normal">次</small></p>
+                <p class="text-[9px] text-gray-400 mt-1 font-bold italic">大便+小便</p>
+            </div>
+        </div>
+
+        <div id="historyList" class="space-y-4"></div>
+    </div>
+
+    <div class="fixed bottom-0 left-0 right-0 h-20 bg-white border-t flex justify-around items-center px-4 z-[99]">
+        <button onclick="showPage('home')" class="text-[10px] font-bold text-pink-500 flex flex-col items-center">🏠<span>首頁</span></button>
+        <button onclick="openModal()" class="w-12 h-12 bg-pink-400 rounded-full text-white text-3xl shadow-lg active:scale-90 transition">+</button>
+        <button onclick="showPage('chart')" class="text-[10px] font-bold text-gray-300 flex flex-col items-center">📊<span>分析</span></button>
+    </div>
+
+    <script>
+        // --- !!! 重要：在此貼入您的 Firebase Config !!! ---
+        const firebaseConfig = {
+            apiKey: "AIzaSyA0TxsIwGlKz3uycPGBgDfwspHxbvdlaig",
+
+  authDomain: "sunny-tracker-7e37d.firebaseapp.com",
+
+  projectId: "sunny-tracker-7e37d",
+databaseURL: "https://sunny-tracker-7e37d-default-rtdb.asia-southeast1.firebasedatabase.app/:null",
+
+  storageBucket: "sunny-tracker-7e37d.firebasestorage.app",
+
+  messagingSenderId: "55527281736",
+
+  appId: "1:55527281736:web:1aea8ad1a21f7956b5747d",
+
+  measurementId: "G-6KN650H021"
+        };
+        // --------------------------------------------------
+
+        firebase.initializeApp(firebaseConfig);
+        const database = firebase.database();
+        const recordsRef = database.ref('records');
+
+        let db = [];
+        let viewDate = new Date().toISOString().split('T')[0];
+
+        // 即時監聽雲端數據 [關鍵功能：夫人記錄您也會即時看到]
+        recordsRef.on('value', (snapshot) => {
+            const data = snapshot.val();
+            db = data ? Object.values(data) : [];
+            init();
+            document.getElementById('syncStatus').innerText = "● 雲端同步成功";
+        });
+
+        function init() { renderDates(); updateAge(); updateStats(); renderList(); }
+
+        // 年齡計算與介面渲染 (延續 V25 邏輯)
+        function updateAge() {
+            const birth = new Date('2025-11-18');
+            const now = new Date();
+            let m = (now.getFullYear() - birth.getFullYear()) * 12 + (now.getMonth() - birth.getMonth());
+            let d = now.getDate() - birth.getDate();
+            if (d < 0) { m--; d += new Date(now.getFullYear(), now.getMonth(), 0).getDate(); }
+            document.getElementById('ageDisplay').innerText = `2025/11/18 出生 · 晴晴 ${m}個月又${d}天`;
+        }
+
+        function renderDates() {
+            const sc = document.getElementById('dateScroll'); sc.innerHTML = "";
+            const today = new Date();
+            for (let i = -31; i <= 15; i++) {
+                const d = new Date(); d.setDate(today.getDate() + i);
+                const ds = d.toISOString().split('T')[0];
+                const active = ds === viewDate ? "active" : "text-gray-300";
+                sc.innerHTML += `<div onclick="v('${ds}')" class="date-item ${active}"><p class="text-[8px] font-bold mb-1 opacity-70">${d.getMonth()+1}月</p><p class="text-[9px] font-bold mb-1">${['週日','週一','週二','週三','週四','週五','週六'][d.getDay()]}</p><p class="text-sm font-black">${d.getDate()}</p></div>`;
+            }
+        }
+
+        function v(d) { viewDate = d; init(); }
+
+        async function save() {
+            const t = window.lastType || '餵奶';
+            const date = document.getElementById('logDate').value;
+            const time = document.getElementById('logTime').value;
+            // ... (其餘紀錄邏輯)
+
+            // 將資料推送到雲端而非本地
+            const newRecordRef = recordsRef.push();
+            newRecordRef.set({
+                id: Date.now(),
+                type: t,
+                date: date,
+                time: time,
+                // ...其餘欄位
+            });
+            closeModal();
+        }
+
+        // ... 其餘 UI 功能代碼 ...
+        init();
+    </script>
+</body>
+</html>
+
